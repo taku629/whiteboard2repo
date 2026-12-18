@@ -49,12 +49,13 @@
   #diffList div { font:13px/1.5 ui-monospace, Menlo, monospace; }
   #resnapCard { border:2px solid var(--blue); }
   footer { color:var(--muted); font-size:13px; padding:0 28px 30px; }
-  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  @media (max-width: 900px) { main { grid-template-columns:minmax(0,1fr); padding-inline:12px; } main > section{min-width:0;} .card{overflow:auto;} }
 </style>
 </head>
 <body>
 <header>
   <h1>Whiteboard<span>2</span>Repo</h1>
+  <div class="tag"><a href="/review">Recorded sample (no API or login)</a></div>
   <div class="tag">Snap the whiteboard after the design meeting. Get a running, tested repo before everyone has left the room.</div>
 </header>
 <main>
@@ -129,7 +130,7 @@
     </div>
   </section>
 </main>
-<footer>Models: Meta <b>Muse Spark Open</b> (open weights) for vision, planning, tool-calling build agent and mutation testing · Meta <b>SAM 3.1</b> for region grounding. Generated code runs in an isolated sandbox per job. Source: github.com/taku629/whiteboard2repo</footer>
+<footer>Models: Meta <b>Muse Spark Open</b> (open weights) for vision, planning, tool-calling build agent and mutation testing · Meta <b>SAM 3.1</b> for region grounding. Private development mode: generated code runs in a per-job directory, not a security sandbox. Do not expose this mode to the public. Source: github.com/taku629/whiteboard2repo</footer>
 
 <script type="module">
 let mermaid = null;
@@ -238,7 +239,7 @@ $("buildBtn").onclick = async ()=>{
 
 function handle(ev){
   const t = ev.t!=null?`<span class="t">[${String(ev.t).padStart(5)}s]</span> `:"";
-  if(ev.type==="scaffold") log(`<span class="ok">✓ skeleton generated: ${ev.files.length} files, health tests green</span>`);
+  if(ev.type==="scaffold") log(`<span class="ok">✓ skeleton generated: ${ev.files.length} files</span>`);
   else if(ev.type==="thought") log(t+`<span class="th">💭 ${esc(ev.text)}</span>`);
   else if(ev.type==="tool") log(t+`${ev.name==="write_file"?"✏️ ":"📖 "}${ev.name}(${esc(ev.detail)})${ev.lines?` · ${ev.lines} lines`:""}`);
   else if(ev.type==="tests") log(t+`🧪 pytest → ${ev.ok?`<span class="ok">${JSON.stringify(ev.counts)} PASS</span>`:`<span class="bad">${JSON.stringify(ev.counts)} FAIL</span>\n${esc(ev.tail.slice(-500))}`}`);
@@ -249,8 +250,13 @@ function handle(ev){
     for(const p of ev.results) log(t+`🧬 ${p.caught?'<span class="ok">mutant killed</span>':'<span class="bad">not proven</span>'}: ${esc(p.mutation||p.detail||"")}`);
   }
   else if(ev.type==="coverage") {
-    step(state.updating?7:6); $("resultCard").hidden=false; $("buildStatus").textContent=`Done in ${ev.t}s`;
-    if(state.updating){ $("applyStatus").textContent=`Board v${ev.version} applied in ${ev.t}s`; state.updating=false; $("applyBtn").disabled=true; if(ev.can_pr){ $("prRow").hidden=false; $("prBtn").disabled=false; } }
+    step(state.updating?7:6); $("resultCard").hidden=false; $("buildStatus").textContent=ev.tests_ok ? `Finished in ${ev.t}s` : "Finished, but tests did not pass.";
+    if(state.updating){
+      $("applyStatus").textContent=ev.tests_ok ? `Board v${ev.version} applied in ${ev.t}s` : `Board v${ev.version} applied, but tests did not pass.`;
+      state.graph=state.pending;
+      state.updating=false; $("applyBtn").disabled=true;
+      $("prRow").hidden=!ev.can_pr; $("prBtn").disabled=!ev.can_pr;
+    }
     else { $("changes").innerHTML=""; }
     showResnap();
     $("score").textContent=ev.score+"%"; $("tests").innerHTML = ev.tests_ok?`<span class="pass">${ev.counts.passed} tests passing</span>`:`<span class="fail">tests failing ${JSON.stringify(ev.counts)}</span>`;
@@ -266,7 +272,12 @@ function handle(ev){
     $("changes").innerHTML = `<h2>Changed files</h2><div id="diffList">${li(ev.added,"d-add","+")}${li(ev.modified,"d-chg","~")}${li(ev.deleted,"d-rem","−")||""}</div>`;
     log(t+`<span class="ok">📝 ${ev.added.length} files added, ${ev.modified.length} modified, ${ev.deleted.length} deleted</span>`);
   }
-  else if(ev.type==="error") log(t+`<span class="bad">error: ${esc(ev.text)}</span>`);
+  else if(ev.type==="error") {
+    log(t+`<span class="bad">error: ${esc(ev.text)}</span>`);
+    if (state.updating) {
+      $("applyStatus").textContent=ev.text; $("applyBtn").disabled=false; state.updating=false;
+    } else { $("buildStatus").textContent=ev.text; }
+  }
 }
 function showResnap(){
   $("resnapCard").hidden=false;
@@ -310,7 +321,6 @@ $("applyBtn").onclick = async ()=>{
   const reader=r.body.getReader(); const dec=new TextDecoder(); let buf="";
   while(true){ const {value,done}=await reader.read(); if(done) break; buf+=dec.decode(value,{stream:true});
     let i; while((i=buf.indexOf("\n\n"))>=0){ const chunk=buf.slice(0,i); buf=buf.slice(i+2); if(chunk.startsWith("data: ")) handle(JSON.parse(chunk.slice(6))); } }
-  if(state.pending){ state.graph=state.pending; }
 };
 loadSamples();
 $("prBtn").onclick=async()=>{

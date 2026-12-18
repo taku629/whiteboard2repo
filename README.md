@@ -4,7 +4,7 @@
 
 Built for the Meta Global AI Developer Hackathon (Nov 2026) · Track: Build for Your World · Solo · Everything in this repo was written during the hackathon.
 
-**Try it:** https://whiteboard2repo.onrender.com (Render free tier; first load can take ~1 min, 6 builds per hour) · **Real PR opened by Re-snap:** https://github.com/taku629/whiteboard2repo-demo/pull/1
+**Start here:** [日本語の1分ガイド](README.ja.md) · [Recorded Re-snap PR and proof report](https://github.com/taku629/whiteboard2repo-demo/pull/1) · [Original Render deployment](https://whiteboard2repo.onrender.com). The existing deployment may run an older revision. The recorded PR works independently of the model or Render.
 
 ![Read the board](media/01_read.png)
 ![Built and proven](media/02_built.png)
@@ -54,14 +54,26 @@ Muse Spark Open is called through any OpenAI-compatible endpoint (we used Nebius
 
 ## Run it
 
+By default the app serves the **recorded** room-booking demo. It reads pinned snapshots of the November 3 public PR and recalculates their graph diff; it does not call a model, generate code, execute tests, create jobs, or write a PR. Visit `/review` even when running the private workflow.
+
+```bash
+python -m pip install -r requirements.txt
+uvicorn app.main:app --port 8765
+```
+
+### Trusted local development only
+
+Live generation runs generated code on the host and a job directory is **not a security sandbox**. Do not enable it on a public deployment or use it on untrusted inputs. Use a disposable isolated development environment with no unrelated credentials. GitHub writes additionally require `W2R_ALLOW_PRIVATE_GITHUB=1` and `W2R_GITHUB_REPO` set to a dedicated test repository; never use an existing production repository.
+
 ```bash
 pip install -r requirements.txt coverage
+export W2R_ALLOW_PRIVATE_LIVE=1
 export MUSE_API_KEY=...            # key for an OpenAI-compatible endpoint serving Muse Spark Open
 # optional: MUSE_BASE_URL (default https://api.tokenfactory.nebius.com/v1), MUSE_MODEL (default meta-models/muse-spark-open)
 uvicorn app.main:app --port 8765
 ```
 
-Open http://localhost:8765, pick a sample or upload a photo. Or with Docker: `docker build -t w2r . && docker run -p 8000:8000 -e MUSE_API_KEY=... w2r`.
+Open http://localhost:8765, pick a sample or upload a non-sensitive photo whose use you control. For the recorded version with Docker: `docker build -t w2r . && docker run --rm -p 127.0.0.1:8000:8000 w2r`.
 
 Offline tests (no model needed): `pytest tests`.
 
@@ -82,7 +94,7 @@ samples/          demo boards + cached graph reads
 ## Honest notes
 
 - All sample boards in `samples/` (including `paper_rooms_v1/v2.jpg`, a pen-on-paper version with a blue-ink edit for Re-snap) are **AI-generated test images**, not photos of a real meeting. Upload your own photo to try a real board.
-- Generated code runs in a temporary directory per job. For a public deployment, run builds in a container sandbox.
+- Live generated code runs in a temporary directory per job, not a sandbox. Keep the default recorded mode on public deployments.
 - Mutation proof needs the model to cooperate; if it refuses or the mutant survives, the UI says so instead of claiming coverage.
 
 ## License

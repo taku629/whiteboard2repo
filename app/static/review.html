@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whiteboard2Repo の記録デモ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f9fc;color:#1b2738;font:16px/1.65 system-ui,sans-serif}
+main{max-width:900px;padding:28px clamp(16px,4vw,36px) 40px;margin:auto}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(1.6rem,5vw,2.4rem)}
+section{border:1px solid #dce5f2;border-radius:12px;background:white;margin-top:16px;padding:clamp(14px,3vw,22px)}
+.badge{display:inline-block;padding:2px 9px;background:#e8f0fd;color:#174384;border-radius:1rem;font-size:.85rem;font-weight:700}
+.muted{color:#4e5d73}.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+figure{margin:0}img{display:block;width:100%;height:auto;border-radius:6px}figcaption{margin-top:4px}
+.actions{display:flex;flex-wrap:wrap;gap:9px;margin:8px 0}
+button,a.action{border:1px solid #234d87;border-radius:6px;padding:8px 12px;background:#234d87;color:white;font:inherit;text-decoration:none}
+button{cursor:pointer}button:disabled{opacity:.65;cursor:wait}a{color:#144c9d}a:focus-visible,button:focus-visible{outline:3px solid #b67506;outline-offset:3px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#f0f4fa;border-radius:6px;font:13px/1.5 monospace}
+@media(max-width:480px){.gallery{grid-template-columns:1fr}}
+</style>
+<script src="/static/review.js" defer></script>
+</head>
+<body>
+<main>
+<p class="badge">記録デモ · ログイン・APIキー不要</p>
+<h1>Whiteboard2Repo</h1>
+<p>ホワイトボードの設計図から、動作確認用のコードとテストを作る試作です。箱・矢印・手書きのルールを別々に読み取り、変更時に差分と検証結果をまとめます。</p>
+<p class="muted">以下は2026年11月3日の公開PRで使った、AI生成のテスト画像と保存済みの認識結果です。この画面は新規画像の認識、コード生成、テスト、PR作成を実行しません。</p>
+<section aria-labelledby="board-heading">
+<h2 id="board-heading">1. 設計図と認識結果</h2>
+<div class="gallery">
+<figure><img src="/samples/paper_rooms_v1.jpg" alt="予約システムの初版設計図"><figcaption>初版：会議室の二重予約を防ぐ</figcaption></figure>
+<figure><img src="/samples/paper_rooms_v2.jpg" alt="決済APIと予約上限を書き加えた設計図"><figcaption>更新後：決済APIと予約上限を追加</figcaption></figure>
+</div>
+<div class="actions"><button type="button" id="show-board">初版の構成を表示</button><button type="button" id="show-diff">Re-snapの差分を表示</button></div>
+<p id="state" role="status" aria-live="polite" class="muted">ボタンで保存済みの認識結果を確認できます。</p>
+<div id="result" hidden><h3 id="result-title"></h3><ul id="result-items"></ul><details><summary>Mermaid記法を見る</summary><pre id="result-diagram"></pre></details></div>
+</section>
+<section aria-labelledby="proof-heading">
+<h2 id="proof-heading">2. 実行時の検証記録</h2>
+<p>下記の過去のPRでは、更新後の <code>pytest</code> は <strong>22件成功・0件失敗</strong>。最大3件の予約制限を意図的に壊すと対応するテストが失敗しました。構造チェックは100%でしたが、全挙動の正しさやソースの行カバレッジを意味しません。</p>
+<div class="actions">
+<a class="action" href="https://github.com/taku629/whiteboard2repo-demo/pull/1">公開PRの検証レポート</a>
+<a class="action" href="/api/review/room-booking/download">記録時の生成コード（ZIP）</a>
+</div>
+<p class="muted">現在のリアルタイム実行結果ではありません。ZIPは記録時のソース一式で、設計図の画像2枚は上に掲載しています。生成コードは内容を確認してから実行してください。</p>
+</section>
+<section aria-labelledby="source-heading">
+<h2 id="source-heading">3. ソースと設計</h2>
+<p><a href="https://github.com/taku629/whiteboard2repo">Whiteboard2Repoのソース</a>。画像認識とツール呼び出しはモデルに任せ、グラフ差分と土台の生成は決定的な処理に分けています。</p>
+</section>
+</main>
+</body>
+</html>
