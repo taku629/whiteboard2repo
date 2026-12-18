@@ -4,6 +4,8 @@
 
 ## まず見るもの
 
+[22秒の操作動画（MP4）](media/reviewer-replay.mp4)：保存済みの図と差分を確認する、この版の記録モードを実際に操作した映像です。ライブの画像認識や生成を撮ったものではありません。
+
 - **環境の準備なし**：[実際の Re-snap PR（2026年11月3日）](https://github.com/taku629/whiteboard2repo-demo/pull/1)。初版と変更後の図、決済APIの追加、予約上限のテスト、生成したコードを1ページで確認できます。[生成コード（当時のZIP）](https://github.com/taku629/whiteboard2repo-demo/archive/3c4f47ff18c4c71dba0787fa071b648729ed9d54.zip)
 - **記録から試す**：この版を手元で起動し、`http://localhost:8765/review` を開くと、採用担当者向けの記録デモで「初版の構成」と「Re-snapの差分」を切り替えられます。表示する認識結果は上のPRから保存したものです。モデルAPI・ログイン・GitHub権限は不要で、新しいコードの実行やPR作成もしません。
 - **既存の公開URL**：[Renderの従来デモ](https://whiteboard2repo.onrender.com)。このブランチの変更が反映済みという意味ではありません。接続や画像解析が失敗したら、上の公開PRで記録を確認してください。
