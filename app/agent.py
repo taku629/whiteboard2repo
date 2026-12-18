@@ -64,13 +64,22 @@ Requirements:
 Work efficiently: write whole files, then run_tests. Call finish only when tests pass."""
 
 
+def _test_environment() -> dict[str, str]:
+    """Avoid inheriting provider, GitHub and other service credentials."""
+    env = {name: os.environ[name] for name in
+           ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ")
+           if name in os.environ}
+    return {**env, "DATABASE_URL": "sqlite://", "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+
+
 class Workspace:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
 
     def _safe(self, rel: str) -> Path:
         p = (self.root / rel.lstrip("/")).resolve()
-        if not str(p).startswith(str(self.root)):
+        if not p.is_relative_to(self.root):
             raise ValueError("path escapes repository")
         return p
 
@@ -90,8 +99,7 @@ class Workspace:
         return f"wrote {path} ({len(content)} bytes)"
 
     def run_tests(self) -> tuple[bool, str, dict[str, int]]:
-        env = {**os.environ, "DATABASE_URL": "sqlite://", "PYTHONDONTWRITEBYTECODE": "1"}
-        env.pop("BUS_URL", None)
+        env = _test_environment()
         try:
             r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                 "--tb=short", "-W", "ignore"], cwd=self.root, env=env,
@@ -327,8 +335,7 @@ def prove_invariants(graph: dict[str, Any], root: Path,
                 results.append({"invariant": inv, "caught": None, "detail": "saboteur produced no change"})
                 continue
             target.write_text(broken)
-            env = {**os.environ, "DATABASE_URL": "sqlite://"}
-            env.pop("BUS_URL", None)
+            env = _test_environment()
             r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "ignore",
                                 "tests/test_invariants.py"], cwd=root, env=env, capture_output=True, text=True, timeout=120)
             out = r.stdout + r.stderr

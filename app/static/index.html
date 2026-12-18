@@ -49,12 +49,13 @@
   #diffList div { font:13px/1.5 ui-monospace, Menlo, monospace; }
   #resnapCard { border:2px solid var(--blue); }
   footer { color:var(--muted); font-size:13px; padding:0 28px 30px; }
-  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  @media (max-width: 900px) { main { grid-template-columns:minmax(0,1fr); padding-inline:12px; } main > section{min-width:0;} .card{overflow:auto;} }
 </style>
 </head>
 <body>
 <header>
   <h1>Whiteboard<span>2</span>Repo</h1>
+  <div class="tag"><a href="/review">Recorded sample (no API or login)</a></div>
   <div class="tag">Snap the whiteboard after the design meeting. Get a running, tested repo before everyone has left the room.</div>
 </header>
 <main>
@@ -129,7 +130,7 @@
     </div>
   </section>
 </main>
-<footer>Models: Meta <b>Muse Spark Open</b> (open weights) for vision, planning, tool-calling build agent and mutation testing · Meta <b>SAM 3.1</b> for region grounding. Generated code runs in an isolated sandbox per job. Source: github.com/taku629/whiteboard2repo</footer>
+<footer>Models: Meta <b>Muse Spark Open</b> (open weights) for vision, planning, tool-calling build agent and mutation testing · Meta <b>SAM 3.1</b> for region grounding. Private development mode: generated code runs in a per-job directory, not a security sandbox. Do not expose this mode to the public. Source: github.com/taku629/whiteboard2repo</footer>
 
 <script type="module">
 let mermaid = null;

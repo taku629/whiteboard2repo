@@ -1,0 +1,138 @@
+{
+  "title": "Room Booking System",
+  "components": [
+    {
+      "id": "web_app",
+      "label": "Web App",
+      "kind": "client",
+      "bbox": [
+        245,
+        395,
+        365,
+        555
+      ],
+      "responsibility": "Frontend client initiating booking requests"
+    },
+    {
+      "id": "booking_api",
+      "label": "Booking API",
+      "kind": "service",
+      "bbox": [
+        415,
+        335,
+        545,
+        495
+      ],
+      "responsibility": "Core booking orchestration and validation"
+    },
+    {
+      "id": "payments_api",
+      "label": "Payments API",
+      "kind": "external",
+      "bbox": [
+        420,
+        165,
+        545,
+        275
+      ],
+      "responsibility": "External payment processing via REST"
+    },
+    {
+      "id": "notifier",
+      "label": "Notifier",
+      "kind": "worker",
+      "bbox": [
+        625,
+        325,
+        740,
+        435
+      ],
+      "responsibility": "Handles booking.created events and sends notifications"
+    },
+    {
+      "id": "email",
+      "label": "Email",
+      "kind": "external",
+      "bbox": [
+        765,
+        305,
+        845,
+        395
+      ],
+      "responsibility": "External email delivery service"
+    },
+    {
+      "id": "rooms_db",
+      "label": "Rooms DB",
+      "kind": "database",
+      "bbox": [
+        465,
+        575,
+        565,
+        745
+      ],
+      "responsibility": "Persistent storage for rooms and bookings"
+    }
+  ],
+  "edges": [
+    {
+      "from": "web_app",
+      "to": "booking_api",
+      "label": "",
+      "protocol": "http"
+    },
+    {
+      "from": "booking_api",
+      "to": "payments_api",
+      "label": "charge / REST",
+      "protocol": "http"
+    },
+    {
+      "from": "booking_api",
+      "to": "notifier",
+      "label": "booking.created",
+      "protocol": "event"
+    },
+    {
+      "from": "notifier",
+      "to": "email",
+      "label": "",
+      "protocol": "smtp"
+    },
+    {
+      "from": "booking_api",
+      "to": "rooms_db",
+      "label": "SQL",
+      "protocol": "sql"
+    }
+  ],
+  "notes": [
+    {
+      "text": "max 3 active bookings per user!",
+      "invariant": "The system must reject a new booking if the user already has 3 active bookings",
+      "bbox": [
+        205,
+        785,
+        575,
+        965
+      ]
+    },
+    {
+      "text": "no double booking!",
+      "invariant": "The system must prevent overlapping bookings for the same room - a room cannot be booked twice for the same time slot",
+      "bbox": [
+        635,
+        665,
+        875,
+        795
+      ]
+    }
+  ],
+  "questions": [],
+  "image_size": [
+    1408,
+    768
+  ],
+  "model": "meta-models/muse-spark-open",
+  "sam_grounded": false
+}

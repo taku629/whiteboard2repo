@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -28,12 +28,28 @@ HERE = Path(__file__).parent
 ROOT = HERE.parent
 SAMPLES = ROOT / "samples"
 JOBS = Path(os.getenv("JOBS_DIR", Path(tempfile.gettempdir()) / "w2r_jobs"))
-JOBS.mkdir(parents=True, exist_ok=True)
 HOURLY_LIMIT = int(os.getenv("HOURLY_BUILD_LIMIT", "20"))
 
 app = FastAPI(title="Whiteboard2Repo")
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 app.mount("/samples", StaticFiles(directory=SAMPLES), name="samples")
+
+REVIEW_GRAPHS = ROOT / "review"
+
+def _live_enabled() -> bool:
+    return os.getenv("W2R_ALLOW_PRIVATE_LIVE") == "1"
+
+def _require_private_live() -> None:
+    if not _live_enabled():
+        raise HTTPException(403, "Live processing is disabled. Try the recorded sample at /review.")
+
+def _provider_read(data: bytes, hints: list | None = None) -> dict[str, Any]:
+    try:
+        return vision.read_board(data, hints)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "Cannot read this board. Check the image or try the recorded sample at /review.") from exc
+    except llm.LLMError as exc:
+        raise HTTPException(503, "Live model unavailable. Try the recorded sample at /review.") from exc
 
 _builds: deque[float] = deque()
 _lock = threading.Lock()
@@ -61,12 +77,28 @@ def _job(job_id: str) -> Path:
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(HERE / "static" / "index.html")
+    return FileResponse(HERE / "static" / ("index.html" if _live_enabled() else "review.html"))
+
+
+@app.get("/review")
+def review_page() -> FileResponse:
+    return FileResponse(HERE / "static" / "review.html")
+
+
+@app.get("/api/review/room-booking")
+def review_data() -> dict[str, Any]:
+    """Recalculate the diff of two fixed, recorded graphs, without model or writes."""
+    old = json.loads((REVIEW_GRAPHS / "room-v1.json").read_text(encoding="utf-8"))
+    new = json.loads((REVIEW_GRAPHS / "room-v2.json").read_text(encoding="utf-8"))
+    diff = diffmod.diff_graphs(old, new)
+    return {"mode": "recorded", "before": old, "after": new,
+            "summary": diffmod.summary_lines(diff), "mermaid": vision.to_mermaid(old),
+            "diff_mermaid": diffmod.to_mermaid_diff(old, diff)}
 
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "model": llm.MODEL}
+    return {"ok": True, "model": llm.MODEL, "mode": "private-live" if _live_enabled() else "recorded"}
 
 
 @app.get("/api/samples")
@@ -81,7 +113,7 @@ def samples() -> list[dict[str, Any]]:
     return out
 
 
-@app.post("/api/analyze")
+@app.post("/api/analyze", dependencies=[Depends(_require_private_live)])
 async def analyze(file: UploadFile | None = File(None), sample: str | None = Form(None),
                   use_cache: bool = Form(False)) -> JSONResponse:
     sam_hints = None
@@ -97,24 +129,24 @@ async def analyze(file: UploadFile | None = File(None), sample: str | None = For
         if use_cache and cached.exists():
             graph = json.loads(cached.read_text())
         else:
-            graph = vision.read_board(data, sam_hints)
+            graph = _provider_read(data, sam_hints)
     else:
         if file is None:
             raise HTTPException(400, "upload an image or pick a sample")
-        data = await file.read()
+        data = await file.read(8_000_001)
         if len(data) > 8_000_000:
             raise HTTPException(413, "image too large (8 MB max)")
-        graph = vision.read_board(data)
+        graph = _provider_read(data)
     job_id = uuid.uuid4().hex[:12]
     d = JOBS / job_id
-    d.mkdir()
+    d.mkdir(parents=True)
     (d / "board.jpg").write_bytes(data)
     (d / "graph.json").write_text(json.dumps(graph))
     return JSONResponse({"job_id": job_id, "graph": graph, "mermaid": vision.to_mermaid(graph),
                          "sam_regions": sam_hints or []})
 
 
-@app.post("/api/build/{job_id}")
+@app.post("/api/build/{job_id}", dependencies=[Depends(_require_private_live)])
 async def build(job_id: str, request: Request) -> StreamingResponse:
     d = _job(job_id)
     body = await request.json()
@@ -141,14 +173,14 @@ async def build(job_id: str, request: Request) -> StreamingResponse:
             for ev in agent.run(graph, repo):
                 ev["t"] = round(time.time() - t0, 1)
                 yield sse(ev)
-        except Exception as e:  # pragma: no cover
-            yield sse({"type": "error", "text": str(e)[:500]})
+        except Exception:  # pragma: no cover
+            yield sse({"type": "error", "text": "Live processing failed. See the recorded demo at /review."})
         if graph.get("notes"):
             yield sse({"type": "proving", "t": round(time.time() - t0, 1)})
             try:
                 proofs = agent.prove_invariants(graph, repo)
-            except Exception as e:  # pragma: no cover
-                proofs = [{"invariant": "-", "caught": None, "detail": str(e)[:200]}]
+            except Exception:  # pragma: no cover
+                proofs = [{"invariant": "-", "caught": None, "detail": "Live mutation verification failed"}]
             yield sse({"type": "proof", "results": proofs, "t": round(time.time() - t0, 1)})
         cov = agent.coverage(graph, repo)
         cov["t"] = round(time.time() - t0, 1)
@@ -170,15 +202,15 @@ def _read_upload_or_sample(data: bytes | None, sample: str | None, use_cache: bo
             return json.loads(cached.read_text())
         sam_file = SAMPLES / f"{src.stem}.sam.json"
         hints = json.loads(sam_file.read_text()).get("regions") if sam_file.exists() else None
-        return vision.read_board(src.read_bytes(), hints)
+        return _provider_read(src.read_bytes(), hints)
     if not data:
         raise HTTPException(400, "upload an image or pick a sample")
     if len(data) > 8_000_000:
         raise HTTPException(413, "image too large (8 MB max)")
-    return vision.read_board(data)
+    return _provider_read(data)
 
 
-@app.post("/api/resnap/{job_id}")
+@app.post("/api/resnap/{job_id}", dependencies=[Depends(_require_private_live)])
 async def resnap(job_id: str, file: UploadFile | None = File(None), sample: str | None = Form(None),
                  use_cache: bool = Form(False)) -> JSONResponse:
     """Read an updated photo of the same whiteboard and diff it against the built board."""
@@ -186,7 +218,7 @@ async def resnap(job_id: str, file: UploadFile | None = File(None), sample: str 
     if not (d / "built.json").exists():
         raise HTTPException(409, "build the first version before re-snapping")
     old = json.loads((d / "built.json").read_text())
-    data = await file.read() if file is not None else None
+    data = await file.read(8_000_001) if file is not None else None
     new = _read_upload_or_sample(data, sample, use_cache)
     if data:
         (d / "board.next.jpg").write_bytes(data)
@@ -200,7 +232,7 @@ async def resnap(job_id: str, file: UploadFile | None = File(None), sample: str 
                          "mermaid": diffmod.to_mermaid_diff(old, df)})
 
 
-@app.post("/api/update/{job_id}")
+@app.post("/api/update/{job_id}", dependencies=[Depends(_require_private_live)])
 async def update(job_id: str, request: Request) -> StreamingResponse:
     """Apply the re-snapped board to the existing repo (SSE stream like /api/build)."""
     d = _job(job_id)
@@ -226,8 +258,8 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
         changed: list[str] = []
         try:
             github_pr.ensure_baseline(repo, d / "board.jpg")
-        except Exception as e:  # pragma: no cover - git missing
-            yield sse({"type": "thought", "text": f"(git snapshot skipped: {str(e)[:120]})"})
+        except Exception:  # pragma: no cover - git missing
+            yield sse({"type": "thought", "text": "Git snapshot could not be created."})
         try:
             for ev in agent.update(old, new, repo, df):
                 ev["t"] = round(time.time() - t0, 1)
@@ -237,16 +269,16 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
                     changed = [f"+ {f}" for f in ev.get("added", [])] + [f"~ {f}" for f in ev.get("modified", [])] + \
                               [f"- {f}" for f in ev.get("deleted", []) or []]
                 yield sse(ev)
-        except Exception as e:  # pragma: no cover
-            yield sse({"type": "error", "text": str(e)[:500]})
+        except Exception:  # pragma: no cover
+            yield sse({"type": "error", "text": "Live processing failed. See the recorded demo at /review."})
         new_notes = df["invariants"]["added"]
         proofs: list[dict[str, Any]] = []
         if new_notes:
             yield sse({"type": "proving", "t": round(time.time() - t0, 1)})
             try:
                 proofs = agent.prove_invariants(graph, repo, new_notes)
-            except Exception as e:  # pragma: no cover
-                proofs = [{"invariant": "-", "caught": None, "detail": str(e)[:200]}]
+            except Exception:  # pragma: no cover
+                proofs = [{"invariant": "-", "caught": None, "detail": "Live mutation verification failed"}]
             yield sse({"type": "proof", "results": proofs, "t": round(time.time() - t0, 1)})
         cov = agent.coverage(graph, repo)
         cov["t"] = round(time.time() - t0, 1)
@@ -261,8 +293,8 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
         try:
             github_pr.snapshot(repo, v, d / "board.next.jpg", f"Re-snap: board v{v-1} -> v{v}\n\n" +
                                "\n".join(diffmod.summary_lines(df)), branch=f"w2r/resnap-{job_id}-v{v}")
-        except Exception as e:  # pragma: no cover
-            yield sse({"type": "thought", "text": f"(git snapshot skipped: {str(e)[:120]})"})
+        except Exception:  # pragma: no cover
+            yield sse({"type": "thought", "text": "Git snapshot could not be created."})
         yield sse({"type": "coverage", **cov, "version": v, "can_pr": True,
                    "files": agent.Workspace(repo).list_files().splitlines(),
                    "download": f"/api/download/{job_id}"})
@@ -271,7 +303,7 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@app.post("/api/github/{job_id}/pr")
+@app.post("/api/github/{job_id}/pr", dependencies=[Depends(_require_private_live)])
 async def github_pr_open(job_id: str, request: Request) -> JSONResponse:
     """Push the re-snapped update to a dedicated GitHub repo and open a Pull Request."""
     d = _job(job_id)
@@ -279,22 +311,26 @@ async def github_pr_open(job_id: str, request: Request) -> JSONResponse:
         body = await request.json()
     except Exception:
         body = {}
-    target = github_pr.target_repo() or body.get("repo")
+    configured = github_pr.target_repo()
+    token = os.getenv("GITHUB_TOKEN")
+    if token and (os.getenv("W2R_ALLOW_PRIVATE_GITHUB") != "1" or not configured):
+        raise HTTPException(403, "GitHub writes require private opt-in and a designated test repository")
+    target = configured or body.get("repo")
     if not target or not re.fullmatch(r"[\w.-]+/[\w.-]+", target):
         raise HTTPException(400, "set W2R_GITHUB_REPO=owner/repo (a dedicated, initially empty repo)")
     try:
-        return JSONResponse(github_pr.open_pr(d, target, os.getenv("GITHUB_TOKEN")))
-    except RuntimeError as e:
-        raise HTTPException(400, str(e))
+        return JSONResponse(github_pr.open_pr(d, target, token))
+    except RuntimeError as exc:
+        raise HTTPException(400, "GitHub PR could not be created. Check the designated test repository and configuration.") from exc
 
 
-@app.get("/api/file/{job_id}")
+@app.get("/api/file/{job_id}", dependencies=[Depends(_require_private_live)])
 def get_file(job_id: str, path: str) -> JSONResponse:
     ws = agent.Workspace(_job(job_id) / "repo")
     return JSONResponse({"path": path, "content": ws.read_file(path)})
 
 
-@app.get("/api/download/{job_id}")
+@app.get("/api/download/{job_id}", dependencies=[Depends(_require_private_live)])
 def download(job_id: str) -> StreamingResponse:
     repo = _job(job_id) / "repo"
     buf = io.BytesIO()
