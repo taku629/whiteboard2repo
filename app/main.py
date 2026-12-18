@@ -96,6 +96,14 @@ def review_data() -> dict[str, Any]:
             "diff_mermaid": diffmod.to_mermaid_diff(old, diff)}
 
 
+@app.get("/api/review/room-booking/download")
+def review_download() -> FileResponse:
+    """Serve one checked-in historical source archive, never visitor jobs."""
+    return FileResponse(REVIEW_GRAPHS / "room-v2-source.zip", media_type="application/zip",
+                        filename="whiteboard2repo-recorded-source.zip",
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"ok": True, "model": llm.MODEL, "mode": "private-live" if _live_enabled() else "recorded"}
@@ -175,6 +183,7 @@ async def build(job_id: str, request: Request) -> StreamingResponse:
                 yield sse(ev)
         except Exception:  # pragma: no cover
             yield sse({"type": "error", "text": "Live processing failed. See the recorded demo at /review."})
+            return
         if graph.get("notes"):
             yield sse({"type": "proving", "t": round(time.time() - t0, 1)})
             try:
@@ -241,7 +250,11 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
         raise HTTPException(409, "nothing built yet")
     body = await request.json()
     old = json.loads((d / "built.json").read_text())
-    pending = body.get("graph") or json.loads((d / "pending.json").read_text())
+    pending = body.get("graph")
+    if pending is None:
+        if not (d / "pending.json").exists():
+            raise HTTPException(409, "read the updated board before applying changes")
+        pending = json.loads((d / "pending.json").read_text())
     new = vision.normalize_graph(pending)
     for k in ("image_size", "model", "sam_grounded"):
         new[k] = pending.get(k)
@@ -254,23 +267,23 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
         def sse(ev: dict) -> str:
             return f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
         t0 = time.time()
-        tests: dict[str, Any] = {}
         changed: list[str] = []
+        baseline_ok = False
         try:
             github_pr.ensure_baseline(repo, d / "board.jpg")
+            baseline_ok = True
         except Exception:  # pragma: no cover - git missing
             yield sse({"type": "thought", "text": "Git snapshot could not be created."})
         try:
             for ev in agent.update(old, new, repo, df):
                 ev["t"] = round(time.time() - t0, 1)
-                if ev.get("type") == "tests":
-                    tests = {"ok": ev.get("ok"), **(ev.get("counts") or {})}
                 if ev.get("type") == "changes":
                     changed = [f"+ {f}" for f in ev.get("added", [])] + [f"~ {f}" for f in ev.get("modified", [])] + \
                               [f"- {f}" for f in ev.get("deleted", []) or []]
                 yield sse(ev)
         except Exception:  # pragma: no cover
             yield sse({"type": "error", "text": "Live processing failed. See the recorded demo at /review."})
+            return
         new_notes = df["invariants"]["added"]
         proofs: list[dict[str, Any]] = []
         if new_notes:
@@ -287,15 +300,19 @@ async def update(job_id: str, request: Request) -> StreamingResponse:
         (d / "version").write_text(str(v))
         (d / "built.json").write_text(json.dumps(graph))
         (d / "coverage.json").write_text(json.dumps(cov))
+        tests = {"ok": cov["tests_ok"], **cov["counts"]}
+        can_pr = False
+        if baseline_ok:
+            try:
+                github_pr.snapshot(repo, v, d / "board.next.jpg", f"Re-snap: board v{v-1} -> v{v}\n\n" +
+                                   "\n".join(diffmod.summary_lines(df)), branch=f"w2r/resnap-{job_id}-v{v}")
+                can_pr = True
+            except Exception:  # pragma: no cover - git missing
+                yield sse({"type": "thought", "text": "Git snapshot could not be created."})
         (d / f"report.v{v}.json").write_text(json.dumps({
-            "version": v, "summary": diffmod.summary_lines(df), "mermaid": diffmod.to_mermaid_diff(old, df),
+            "version": v, "can_pr": can_pr, "summary": diffmod.summary_lines(df), "mermaid": diffmod.to_mermaid_diff(old, df),
             "proofs": proofs, "tests": tests, "coverage": cov, "changed_files": changed}))
-        try:
-            github_pr.snapshot(repo, v, d / "board.next.jpg", f"Re-snap: board v{v-1} -> v{v}\n\n" +
-                               "\n".join(diffmod.summary_lines(df)), branch=f"w2r/resnap-{job_id}-v{v}")
-        except Exception:  # pragma: no cover
-            yield sse({"type": "thought", "text": "Git snapshot could not be created."})
-        yield sse({"type": "coverage", **cov, "version": v, "can_pr": True,
+        yield sse({"type": "coverage", **cov, "version": v, "can_pr": can_pr,
                    "files": agent.Workspace(repo).list_files().splitlines(),
                    "download": f"/api/download/{job_id}"})
 
@@ -315,9 +332,15 @@ async def github_pr_open(job_id: str, request: Request) -> JSONResponse:
     token = os.getenv("GITHUB_TOKEN")
     if token and (os.getenv("W2R_ALLOW_PRIVATE_GITHUB") != "1" or not configured):
         raise HTTPException(403, "GitHub writes require private opt-in and a designated test repository")
-    target = configured or body.get("repo")
-    if not target or not re.fullmatch(r"[\w.-]+/[\w.-]+", target):
+    target = configured or (body.get("repo") if isinstance(body, dict) else None)
+    if not isinstance(target, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", target):
         raise HTTPException(400, "set W2R_GITHUB_REPO=owner/repo (a dedicated, initially empty repo)")
+    version = (d / "version").read_text() if (d / "version").is_file() else ""
+    if not version.isdigit() or int(version) < 2:
+        raise HTTPException(409, "apply an update with a saved Git snapshot first")
+    report = d / f"report.v{version}.json"
+    if not report.is_file() or json.loads(report.read_text()).get("can_pr") is not True:
+        raise HTTPException(409, "a successful Git snapshot is required to create a PR")
     try:
         return JSONResponse(github_pr.open_pr(d, target, token))
     except RuntimeError as exc:

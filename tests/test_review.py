@@ -1,5 +1,9 @@
 """Verify the anonymous recorded flow through the FastAPI entry points."""
 
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
+
 from fastapi.testclient import TestClient
 
 from app import main
@@ -31,6 +35,18 @@ def test_public_recorded_flow_without_model_or_writes(monkeypatch, tmp_path):
     assert any(part["id"] == "payments_api" for part in data["after"]["components"])
     assert any("3 active bookings" in item for item in data["summary"])
     assert "payments_api" in data["diff_mermaid"]
+    bundle = client.get("/api/review/room-booking/download")
+    assert bundle.status_code == 200
+    assert bundle.headers["content-type"] == "application/zip"
+    assert 'attachment; filename="whiteboard2repo-recorded-source.zip"' in bundle.headers["content-disposition"]
+    assert bundle.headers["x-content-type-options"] == "nosniff"
+    with ZipFile(BytesIO(bundle.content)) as archive:
+        assert archive.testzip() is None
+        prefix = "whiteboard2repo-recorded-v2/"
+        assert sha256(archive.read(prefix + "board.json")).hexdigest() == sha256(
+            (main.REVIEW_GRAPHS / "room-v2.json").read_bytes()).hexdigest()
+        assert any(path == prefix + "tests/test_invariants.py" for path in archive.namelist())
+        assert not any(path.endswith(".jpg") for path in archive.namelist())
     assert not main.JOBS.exists()
 
 
