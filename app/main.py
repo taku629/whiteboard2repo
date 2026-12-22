@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -35,6 +36,7 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 app.mount("/samples", StaticFiles(directory=SAMPLES), name="samples")
 
 REVIEW_GRAPHS = ROOT / "review"
+LOG = logging.getLogger(__name__)
 
 def _live_enabled() -> bool:
     return os.getenv("W2R_ALLOW_PRIVATE_LIVE") == "1"
@@ -49,7 +51,10 @@ def _provider_read(data: bytes, hints: list | None = None) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise HTTPException(422, "Cannot read this board. Check the image or try the recorded sample at /review.") from exc
     except llm.LLMError as exc:
-        raise HTTPException(503, "Live model unavailable. Try the recorded sample at /review.") from exc
+        LOG.warning("board_analysis_failed code=%s upstream_status=%s",
+                    exc.code, exc.upstream_status)
+        status = 502 if exc.code in {"upstream_invalid_response", "upstream_invalid_graph"} else 503
+        raise HTTPException(status, "Live model unavailable. Try the recorded sample at /review.") from None
 
 _builds: deque[float] = deque()
 _lock = threading.Lock()
