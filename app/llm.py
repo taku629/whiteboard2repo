@@ -18,7 +18,12 @@ API_KEY = os.getenv("MUSE_API_KEY", "")
 
 
 class LLMError(RuntimeError):
-    pass
+    """Model failure with safe metadata; never include provider response bodies."""
+
+    def __init__(self, code: str, upstream_status: int | None = None):
+        self.code = code
+        self.upstream_status = upstream_status
+        super().__init__(code)
 
 
 def chat(messages: list[dict[str, Any]], *, tools: list[dict] | None = None,
@@ -37,29 +42,42 @@ def chat(messages: list[dict[str, Any]], *, tools: list[dict] | None = None,
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     headers = {"Content-Type": "application/json"}
-    if API_KEY:
-        headers["Authorization"] = f"Bearer {API_KEY}"
-    last: Exception | None = None
-    for attempt in range(retries):
+    if not API_KEY.strip():
+        raise LLMError("missing_api_key")
+    headers["Authorization"] = f"Bearer {API_KEY}"
+    last = LLMError("upstream_unavailable")
+    for attempt in range(max(1, retries)):
         try:
             r = httpx.post(f"{BASE_URL}/chat/completions", json=body,
                            headers=headers, timeout=180)
-            if r.status_code >= 500 or r.status_code == 429:
-                raise LLMError(f"{r.status_code}: {r.text[:300]}")
-            if r.status_code >= 400:
-                raise LLMError(f"{r.status_code}: {r.text[:500]}")
-            data = r.json()
-            msg = data["choices"][0]["message"]
-            msg["_usage"] = data.get("usage", {})
-            msg["_finish"] = data["choices"][0].get("finish_reason")
-            return msg
-        except (httpx.HTTPError, LLMError, KeyError) as e:  # pragma: no cover
-            last = e
-            if isinstance(e, LLMError) and not str(e)[:3] in ("429", "500", "502", "503", "504"):
-                if attempt == retries - 1:
-                    break
+        except (httpx.TimeoutException, httpx.TransportError):
+            last = LLMError("upstream_connection")
+        else:
+            status = r.status_code
+            if status in (401, 403):
+                raise LLMError("upstream_auth", status)
+            if status == 404:
+                raise LLMError("upstream_not_found", status)
+            if status == 429:
+                last = LLMError("upstream_rate_limited", status)
+            elif status >= 500:
+                last = LLMError("upstream_unavailable", status)
+            elif status >= 300:
+                raise LLMError("upstream_rejected_request", status)
+            else:
+                try:
+                    data = r.json()
+                    msg = data["choices"][0]["message"]
+                    if not isinstance(msg, dict):
+                        raise TypeError("invalid message")
+                    msg["_usage"] = data.get("usage", {})
+                    msg["_finish"] = data["choices"][0].get("finish_reason")
+                except (ValueError, KeyError, IndexError, TypeError):
+                    raise LLMError("upstream_invalid_response", status) from None
+                return msg
+        if attempt + 1 < retries:
             time.sleep(1.5 * (attempt + 1))
-    raise LLMError(str(last))
+    raise last
 
 
 def extract_json(text: str) -> Any:

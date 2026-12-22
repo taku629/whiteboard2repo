@@ -98,7 +98,16 @@ def read_board(img_bytes: bytes, sam_hints: list[dict] | None = None) -> dict[st
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
         ]},
     ], max_tokens=6000, temperature=0.1)
-    graph = normalize_graph(llm.extract_json(msg.get("content") or ""))
+    try:
+        content = msg.get("content")
+        if not isinstance(content, str):
+            raise ValueError("missing model text")
+        raw = llm.extract_json(content)
+        if not isinstance(raw, dict) or not isinstance(raw.get("components"), list):
+            raise ValueError("missing components")
+        graph = normalize_graph(raw)
+    except (ValueError, AttributeError, TypeError):
+        raise llm.LLMError("upstream_invalid_graph") from None
     graph["image_size"] = list(size)
     graph["model"] = llm.MODEL
     graph["sam_grounded"] = bool(sam_hints)
